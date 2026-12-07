@@ -9,15 +9,22 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const router = useRouter();
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await axios.post('http://localhost:5000/api/users/login', { email, password });
+      const res = await axios.post(`${API_URL}/api/users/login`, { email, password });
       localStorage.setItem('token', res.data.token);
       localStorage.setItem('role', res.data.user.role);
-      alert('Login Successful!');
-      router.push('/dashboard');
+      
+      // Role ke hisaab se redirect
+      const role = res.data.user.role;
+      if (role === 'admin') router.push('/admin');
+      else if (role === 'underwriter') router.push('/underwriter');
+      else if (role === 'claims_officer') router.push('/dashboard'); // Filhal dashboard
+      else router.push('/dashboard'); // Policyholder
+      
     } catch (err: any) {
       setError(err.response?.data?.error || 'Login failed');
     }
@@ -43,6 +50,9 @@ export default function LoginPage() {
             Sign In
           </button>
         </form>
+        <p className="mt-4 text-center text-sm text-gray-600">
+          Don't have an account? <a href="/register" className="text-blue-600 hover:underline">Register here</a>
+        </p>
       </div>
     </div>
   );

@@ -86,7 +86,7 @@ app.post('/api/users/login', async (req, res) => {
   }
 });
 
-// --- 4. CREATE POLICY API ---
+// --- 4. CREATE POLICY API (Updated: Sets status to 'pending') ---
 app.post('/api/policies', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'policyholder') return res.status(403).json({ error: 'Only policyholders can create a policy' });
@@ -94,17 +94,27 @@ app.post('/api/policies', authenticateToken, async (req: AuthRequest, res) => {
     if (!product_id || !start_date || !end_date || !premium_amount) return res.status(400).json({ error: 'All fields are required' });
     const policyNumber = 'POL-' + Math.floor(100000 + Math.random() * 900000);
     const result = await pool.query(
-      `INSERT INTO policies (policy_number, user_id, product_id, start_date, end_date, premium_amount) 
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [policyNumber, req.user.id, product_id, start_date, end_date, premium_amount]
+      `INSERT INTO policies (policy_number, user_id, product_id, start_date, end_date, premium_amount, status) 
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [policyNumber, req.user.id, product_id, start_date, end_date, premium_amount, 'pending']
     );
-    res.status(201).json({ message: 'Policy created successfully', policy: result.rows[0] });
+    res.status(201).json({ message: 'Policy application submitted, pending approval', policy: result.rows[0] });
   } catch (error) {
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// --- 5. SUBMIT CLAIM API ---
+// --- 5. GET MY POLICIES (Policyholder ke liye) ---
+app.get('/api/policies/my', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM policies WHERE user_id = $1 ORDER BY created_at DESC', [req.user.id]);
+    res.json({ policies: result.rows });
+  } catch (error) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 6. SUBMIT CLAIM API ---
 app.post('/api/claims', authenticateToken, async (req: AuthRequest, res) => {
   try {
     const { policy_id, incident_date, description, claim_amount } = req.body;
@@ -113,7 +123,10 @@ app.post('/api/claims', authenticateToken, async (req: AuthRequest, res) => {
     const policyCheck = await pool.query('SELECT * FROM policies WHERE id = $1 AND user_id = $2', [policy_id, userId]);
     if (policyCheck.rows.length === 0) return res.status(404).json({ error: 'Policy not found' });
     const policy = policyCheck.rows[0];
-    if (policy.status !== 'active') return res.status(400).json({ error: 'Policy is not active' });
+    
+    // Claim sirf active policy par hi ho sakta hai
+    if (policy.status !== 'active') return res.status(400).json({ error: 'Policy is not active yet' });
+    
     const duplicateCheck = await pool.query('SELECT * FROM claims WHERE policy_id = $1 AND incident_date = $2', [policy_id, incident_date]);
     if (duplicateCheck.rows.length > 0) return res.status(409).json({ error: 'A claim for this incident date already exists.' });
     const claimNumber = 'CLM-' + Math.floor(100000 + Math.random() * 900000);
@@ -128,7 +141,7 @@ app.post('/api/claims', authenticateToken, async (req: AuthRequest, res) => {
   }
 });
 
-// --- 6. APPROVE/REJECT CLAIM API ---
+// --- 7. APPROVE/REJECT CLAIM API (Staff Only) ---
 app.put('/api/claims/:id/status', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'claims_officer' && req.user.role !== 'admin') return res.status(403).json({ error: 'Only claims officers can review' });
@@ -146,7 +159,7 @@ app.put('/api/claims/:id/status', authenticateToken, async (req: AuthRequest, re
   }
 });
 
-// --- 7. SETTLE CLAIM API (With Mock Integration) ---
+// --- 8. SETTLE CLAIM API (Finance Only) ---
 app.post('/api/claims/:id/settle', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'finance_officer' && req.user.role !== 'admin') return res.status(403).json({ error: 'Only finance officers can settle' });
@@ -156,12 +169,10 @@ app.post('/api/claims/:id/settle', authenticateToken, async (req: AuthRequest, r
     const claim = claimCheck.rows[0];
     if (claim.status !== 'approved') return res.status(400).json({ error: 'Only approved claims can be settled' });
 
-    // Mock Payment Gateway
     const paymentResult = await processPayment(parseFloat(claim.approved_amount), claim.policy_id);
     
     const result = await pool.query(`UPDATE claims SET status = 'settled', updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`, [id]);
 
-    // Mock Email Notification
     await sendNotification('email', 'customer@example.com', `Your claim ${claim.claim_number} has been settled. Amount: ₹${claim.approved_amount}`);
 
     res.json({ message: 'Claim settled successfully via Mock Payment', transactionId: paymentResult.transactionId, claim: result.rows[0] });
@@ -171,7 +182,7 @@ app.post('/api/claims/:id/settle', authenticateToken, async (req: AuthRequest, r
   }
 });
 
-// --- 8. CLAIM ASSESSMENT API ---
+// --- 9. CLAIM ASSESSMENT API ---
 app.post('/api/claims/:id/assess', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'underwriter' && req.user.role !== 'admin') return res.status(403).json({ error: 'Only underwriters can assess' });
@@ -195,7 +206,7 @@ app.post('/api/claims/:id/assess', authenticateToken, async (req: AuthRequest, r
   }
 });
 
-// --- 9. GET MY CLAIMS API ---
+// --- 10. GET MY CLAIMS API ---
 app.get('/api/claims/my', authenticateToken, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query('SELECT * FROM claims WHERE user_id = $1 ORDER BY created_at DESC', [req.user.id]);
@@ -205,7 +216,7 @@ app.get('/api/claims/my', authenticateToken, async (req: AuthRequest, res) => {
   }
 });
 
-// --- 10. DOCUMENT UPLOAD API ---
+// --- 11. DOCUMENT UPLOAD API ---
 const storage = multer.diskStorage({
   destination: (req, file, cb) => { cb(null, 'uploads/'); },
   filename: (req, file, cb) => { cb(null, `${Date.now()}-${file.originalname}`); }
@@ -224,13 +235,10 @@ app.post('/api/claims/:id/documents', authenticateToken, upload.single('document
 });
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// --- 11. ADMIN: GET ALL CLAIMS API ---
+// --- 12. ADMIN: GET ALL CLAIMS API ---
 app.get('/api/admin/claims', authenticateToken, async (req: AuthRequest, res) => {
   try {
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Only admins can view all claims' });
-    }
-    // Get all claims with user and policy details
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Only admins can view all claims' });
     const result = await pool.query(`
       SELECT c.*, u.email as user_email, p.policy_number 
       FROM claims c 
@@ -240,16 +248,15 @@ app.get('/api/admin/claims', authenticateToken, async (req: AuthRequest, res) =>
     `);
     res.json({ claims: result.rows });
   } catch (error) {
-    console.error(error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// --- 12. ADMIN: GET ALL POLICIES API ---
+// --- 13. ADMIN: GET ALL POLICIES API ---
 app.get('/api/admin/policies', authenticateToken, async (req: AuthRequest, res) => {
   try {
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Only admins can view all policies' });
+    if (req.user.role !== 'admin' && req.user.role !== 'underwriter') {
+      return res.status(403).json({ error: 'Only admins or underwriters can view all policies' });
     }
     const result = await pool.query(`
       SELECT p.*, u.email as user_email 
@@ -259,11 +266,31 @@ app.get('/api/admin/policies', authenticateToken, async (req: AuthRequest, res) 
     `);
     res.json({ policies: result.rows });
   } catch (error) {
-    console.error(error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
+// --- 14. UNDERWRITER: APPROVE/REJECT POLICY API ---
+app.put('/api/policies/:id/status', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'underwriter' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only underwriters can approve policies' });
+    }
+    const { id } = req.params;
+    const { status } = req.body; 
+
+    if (!['active', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+
+    const result = await pool.query(`UPDATE policies SET status = $1 WHERE id = $2 RETURNING *`, [status, id]);
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Policy not found' });
+    
+    res.json({ message: `Policy ${status} successfully`, policy: result.rows[0] });
+  } catch (error) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
 
 // Server Start
 app.listen(PORT, () => {
