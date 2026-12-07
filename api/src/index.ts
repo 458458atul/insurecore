@@ -1,0 +1,312 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import dotenv from 'dotenv';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { pool } from './config/db';
+import { authenticateToken, AuthRequest } from './middleware/auth';
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_key_change_me';
+
+// Security & Middleware
+app.use(helmet());
+app.use(cors());
+app.use(express.json());
+
+// --- 1. HEALTH CHECK API ---
+app.get('/api/health', (req, res) => {
+  res.status(200).json({ status: 'OK', message: 'InsureCore API is running' });
+});
+
+// --- 2. REGISTER API ---
+app.post('/api/users/register', async (req, res) => {
+  try {
+    const { email, password, role, first_name, last_name } = req.body;
+    if (!email || !password || !role) {
+      return res.status(400).json({ error: 'Email, password, and role are required' });
+    }
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(password, salt);
+
+    const result = await pool.query(
+      `INSERT INTO users (email, password_hash, role, first_name, last_name) 
+       VALUES ($1, $2, $3, $4, $5) RETURNING id, email, role`,
+      [email, passwordHash, role, first_name, last_name]
+    );
+
+    res.status(201).json({
+      message: 'User registered successfully',
+      user: result.rows[0]
+    });
+  } catch (error: any) {
+    if (error.code === '23505') return res.status(409).json({ error: 'Email already exists' });
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 3. LOGIN API ---
+app.post('/api/users/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    if (result.rows.length === 0) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const user = result.rows[0];
+    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+    if (!isPasswordValid) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const token = jwt.sign(
+      { id: user.id, role: user.role },
+      JWT_SECRET,
+      { expiresIn: '1d' }
+    );
+
+    res.status(200).json({
+      message: 'Login successful',
+      token: token,
+      user: { id: user.id, email: user.email, role: user.role }
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 4. CREATE POLICY API (Protected Route) ---
+app.post('/api/policies', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'policyholder') {
+      return res.status(403).json({ error: 'Only policyholders can create a policy' });
+    }
+
+    const { product_id, start_date, end_date, premium_amount } = req.body;
+
+    if (!product_id || !start_date || !end_date || !premium_amount) {
+      return res.status(400).json({ error: 'All fields are required' });
+    }
+
+    const policyNumber = 'POL-' + Math.floor(100000 + Math.random() * 900000);
+
+    const result = await pool.query(
+      `INSERT INTO policies (policy_number, user_id, product_id, start_date, end_date, premium_amount) 
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [policyNumber, req.user.id, product_id, start_date, end_date, premium_amount]
+    );
+
+    res.status(201).json({
+      message: 'Policy created successfully',
+      policy: result.rows[0]
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 5. SUBMIT CLAIM API (Protected Route) ---
+app.post('/api/claims', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    const { policy_id, incident_date, description, claim_amount } = req.body;
+    const userId = req.user.id;
+
+    if (!policy_id || !incident_date || !description || !claim_amount) {
+      return res.status(400).json({ error: 'All fields are required' });
+    }
+
+    const policyCheck = await pool.query(
+      'SELECT * FROM policies WHERE id = $1 AND user_id = $2',
+      [policy_id, userId]
+    );
+
+    if (policyCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Policy not found or does not belong to you' });
+    }
+
+    const policy = policyCheck.rows[0];
+    const incidentDateObj = new Date(incident_date);
+    const startDate = new Date(policy.start_date);
+    const endDate = new Date(policy.end_date);
+
+    if (policy.status !== 'active') {
+      return res.status(400).json({ error: 'Policy is not active' });
+    }
+    if (incidentDateObj < startDate || incidentDateObj > endDate) {
+      return res.status(400).json({ error: 'Incident date is outside the policy coverage period' });
+    }
+
+    const duplicateCheck = await pool.query(
+      'SELECT * FROM claims WHERE policy_id = $1 AND incident_date = $2',
+      [policy_id, incident_date]
+    );
+
+    if (duplicateCheck.rows.length > 0) {
+      return res.status(409).json({ error: 'A claim for this incident date already exists for this policy.' });
+    }
+
+    const claimNumber = 'CLM-' + Math.floor(100000 + Math.random() * 900000);
+
+    const result = await pool.query(
+      `INSERT INTO claims (claim_number, policy_id, user_id, incident_date, description, claim_amount) 
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [claimNumber, policy_id, userId, incident_date, description, claim_amount]
+    );
+
+    res.status(201).json({
+      message: 'Claim submitted successfully',
+      claim: result.rows[0]
+    });
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 6. APPROVE/REJECT CLAIM API (Staff Only) ---
+app.put('/api/claims/:id/status', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'claims_officer' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only claims officers can review claims' });
+    }
+
+    const { id } = req.params;
+    const { status, approved_amount } = req.body;
+
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be approved or rejected' });
+    }
+
+    if (status === 'approved' && !approved_amount) {
+      return res.status(400).json({ error: 'Approved amount is required' });
+    }
+
+    const result = await pool.query(
+      `UPDATE claims SET status = $1, approved_amount = $2, updated_at = CURRENT_TIMESTAMP 
+       WHERE id = $3 RETURNING *`,
+      [status, status === 'approved' ? approved_amount : null, id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Claim not found' });
+    }
+
+    res.json({ message: `Claim ${status} successfully`, claim: result.rows[0] });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 7. SETTLE CLAIM API (Finance Only) ---
+app.post('/api/claims/:id/settle', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'finance_officer' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only finance officers can settle claims' });
+    }
+
+    const { id } = req.params;
+
+    const claimCheck = await pool.query('SELECT * FROM claims WHERE id = $1', [id]);
+    if (claimCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Claim not found' });
+    }
+    
+    const claim = claimCheck.rows[0];
+    if (claim.status !== 'approved') {
+      return res.status(400).json({ error: 'Only approved claims can be settled' });
+    }
+
+    const result = await pool.query(
+      `UPDATE claims SET status = 'settled', updated_at = CURRENT_TIMESTAMP 
+       WHERE id = $1 RETURNING *`,
+      [id]
+    );
+
+    res.json({ message: 'Claim settled successfully', claim: result.rows[0] });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 8. CLAIM ASSESSMENT API (Calls Python Service) ---
+app.post('/api/claims/:id/assess', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'underwriter' && req.user.role !== 'admin' && req.user.role !== 'claims_officer') {
+      return res.status(403).json({ error: 'Only staff can assess claims' });
+    }
+
+    const { id } = req.params;
+    const { age, coverage_amount, has_existing_conditions } = req.body;
+
+    const claimCheck = await pool.query('SELECT * FROM claims WHERE id = $1', [id]);
+    if (claimCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Claim not found' });
+    }
+    const claim = claimCheck.rows[0];
+    if (claim.status !== 'submitted') {
+      return res.status(400).json({ error: 'Only submitted claims can be assessed' });
+    }
+
+    const pythonResponse = await fetch('http://localhost:8000/api/premium/calculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        base_premium: claim.claim_amount,
+        age: age,
+        coverage_amount: coverage_amount,
+        has_existing_conditions: has_existing_conditions
+      })
+    });
+
+    if (!pythonResponse.ok) {
+      throw new Error('Failed to connect to Python service');
+    }
+
+    const assessmentResult = await pythonResponse.json();
+
+    const result = await pool.query(
+      `UPDATE claims SET status = 'under_review', updated_at = CURRENT_TIMESTAMP 
+       WHERE id = $1 RETURNING *`,
+      [id]
+    );
+
+    res.json({
+      message: 'Claim assessed successfully by Python Engine',
+      assessment: assessmentResult,
+      claim: result.rows[0]
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 9. GET MY CLAIMS API ---
+app.get('/api/claims/my', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM claims WHERE user_id = $1 ORDER BY created_at DESC',
+      [req.user.id]
+    );
+    res.json({ claims: result.rows });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Server Start
+app.listen(PORT, () => {
+  console.log(`Server is running on port ${PORT}`);
+});
