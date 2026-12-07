@@ -1,0 +1,71 @@
+name: InsureCore CI Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: insurecore_admin
+          POSTGRES_PASSWORD: insurecore_password
+          POSTGRES_DB: insurecore_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: './api/package-lock.json'
+        
+    - name: Install Backend Dependencies
+      working-directory: ./api
+      run: npm install
+      
+    - name: Run Backend Tests
+      working-directory: ./api
+      env:
+        DATABASE_URL: postgresql://insurecore_admin:insurecore_password@localhost:5432/insurecore_db
+        JWT_SECRET: super_secret_key_change_me
+      run: npm test
+
+  python-test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        
+    - name: Install Python Dependencies
+      working-directory: ./premium-engine
+      run: |
+        python -m pip install --upgrade pip
+        pip install fastapi uvicorn pydantic pytest httpx
+        
+    - name: Run Python Tests (Basic Import Check)
+      working-directory: ./premium-engine
+      run: python -c "import main; print('Python service imported successfully')"
