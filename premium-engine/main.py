@@ -64,3 +64,41 @@ def calculate(req: PremiumRequest):
         return calculate_premium(req)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+
+
+from typing import List
+
+class ClaimData(BaseModel):
+    claim_id: str
+    status: str
+    claim_amount: float
+    processing_days: int
+    risk_score: int
+
+class AnalyticsResponse(BaseModel):
+    total_claims: int
+    approved_claims: int
+    rejected_claims: int
+    average_processing_time: float
+    high_risk_claims: int
+
+@app.post("/api/analytics/claims", response_model=AnalyticsResponse)
+def claims_analytics(claims: List[ClaimData]):
+    total = len(claims)
+    if total == 0:
+        return AnalyticsResponse(total_claims=0, approved_claims=0, rejected_claims=0, average_processing_time=0.0, high_risk_claims=0)
+    
+    approved = sum(1 for c in claims if c.status == 'approved')
+    rejected = sum(1 for c in claims if c.status == 'rejected')
+    avg_time = sum(c.processing_days for c in claims) / total
+    high_risk = sum(1 for c in claims if c.risk_score > 50)
+
+    return AnalyticsResponse(
+        total_claims=total,
+        approved_claims=approved,
+        rejected_claims=rejected,
+        average_processing_time=round(avg_time, 2),
+        high_risk_claims=high_risk
+    )

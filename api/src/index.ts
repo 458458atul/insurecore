@@ -1,6 +1,3 @@
-import multer from 'multer';
-import path from 'path';
-import fs from 'fs';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -9,8 +6,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import swaggerJsdoc from 'swagger-jsdoc';
 import swaggerUi from 'swagger-ui-express';
+import multer from 'multer';
+import path from 'path';
 import { pool } from './config/db';
 import { authenticateToken, AuthRequest } from './middleware/auth';
+import { processPayment, sendNotification } from './services';
 
 dotenv.config();
 
@@ -44,42 +44,12 @@ const swaggerOptions = {
 const swaggerDocs = swaggerJsdoc(swaggerOptions);
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs));
 
-/**
- * @swagger
- * /api/health:
- *   get:
- *     summary: Health check endpoint
- *     tags: [System]
- *     responses:
- *       200:
- *         description: API is running
- */
+// --- 1. HEALTH CHECK API ---
 app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'OK', message: 'InsureCore API is running' });
 });
 
-/**
- * @swagger
- * /api/users/register:
- *   post:
- *     summary: Register a new user
- *     tags: [Auth]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               email: { type: string }
- *               password: { type: string }
- *               role: { type: string, enum: [policyholder, claims_officer, underwriter, finance_officer, admin] }
- *     responses:
- *       201:
- *         description: User registered successfully
- *       409:
- *         description: Email already exists
- */
+// --- 2. REGISTER API ---
 app.post('/api/users/register', async (req, res) => {
   try {
     const { email, password, role, first_name, last_name } = req.body;
@@ -100,27 +70,7 @@ app.post('/api/users/register', async (req, res) => {
   }
 });
 
-/**
- * @swagger
- * /api/users/login:
- *   post:
- *     summary: Login and get JWT token
- *     tags: [Auth]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               email: { type: string }
- *               password: { type: string }
- *     responses:
- *       200:
- *         description: Login successful
- *       401:
- *         description: Invalid credentials
- */
+// --- 3. LOGIN API ---
 app.post('/api/users/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -136,29 +86,7 @@ app.post('/api/users/login', async (req, res) => {
   }
 });
 
-/**
- * @swagger
- * /api/policies:
- *   post:
- *     summary: Create a new policy (Policyholder only)
- *     tags: [Policies]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               product_id: { type: string }
- *               start_date: { type: string, format: date }
- *               end_date: { type: string, format: date }
- *               premium_amount: { type: number }
- *     responses:
- *       201:
- *         description: Policy created successfully
- */
+// --- 4. CREATE POLICY API ---
 app.post('/api/policies', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'policyholder') return res.status(403).json({ error: 'Only policyholders can create a policy' });
@@ -176,31 +104,7 @@ app.post('/api/policies', authenticateToken, async (req: AuthRequest, res) => {
   }
 });
 
-/**
- * @swagger
- * /api/claims:
- *   post:
- *     summary: Submit a new claim
- *     tags: [Claims]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               policy_id: { type: string }
- *               incident_date: { type: string, format: date }
- *               description: { type: string }
- *               claim_amount: { type: number }
- *     responses:
- *       201:
- *         description: Claim submitted successfully
- *       409:
- *         description: Duplicate claim exists
- */
+// --- 5. SUBMIT CLAIM API ---
 app.post('/api/claims', authenticateToken, async (req: AuthRequest, res) => {
   try {
     const { policy_id, incident_date, description, claim_amount } = req.body;
@@ -224,32 +128,7 @@ app.post('/api/claims', authenticateToken, async (req: AuthRequest, res) => {
   }
 });
 
-/**
- * @swagger
- * /api/claims/{id}/status:
- *   put:
- *     summary: Approve or reject a claim (Staff only)
- *     tags: [Claims]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema: { type: string }
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               status: { type: string, enum: [approved, rejected] }
- *               approved_amount: { type: number }
- *     responses:
- *       200:
- *         description: Claim updated successfully
- */
+// --- 6. APPROVE/REJECT CLAIM API ---
 app.put('/api/claims/:id/status', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'claims_officer' && req.user.role !== 'admin') return res.status(403).json({ error: 'Only claims officers can review' });
@@ -267,64 +146,32 @@ app.put('/api/claims/:id/status', authenticateToken, async (req: AuthRequest, re
   }
 });
 
-/**
- * @swagger
- * /api/claims/{id}/settle:
- *   post:
- *     summary: Settle a claim (Finance only)
- *     tags: [Claims]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema: { type: string }
- *     responses:
- *       200:
- *         description: Claim settled successfully
- */
+// --- 7. SETTLE CLAIM API (With Mock Integration) ---
 app.post('/api/claims/:id/settle', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'finance_officer' && req.user.role !== 'admin') return res.status(403).json({ error: 'Only finance officers can settle' });
     const { id } = req.params;
     const claimCheck = await pool.query('SELECT * FROM claims WHERE id = $1', [id]);
     if (claimCheck.rows.length === 0) return res.status(404).json({ error: 'Claim not found' });
-    if (claimCheck.rows[0].status !== 'approved') return res.status(400).json({ error: 'Only approved claims can be settled' });
+    const claim = claimCheck.rows[0];
+    if (claim.status !== 'approved') return res.status(400).json({ error: 'Only approved claims can be settled' });
+
+    // Mock Payment Gateway
+    const paymentResult = await processPayment(parseFloat(claim.approved_amount), claim.policy_id);
+    
     const result = await pool.query(`UPDATE claims SET status = 'settled', updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`, [id]);
-    res.json({ message: 'Claim settled successfully', claim: result.rows[0] });
-  } catch (error) {
-    res.status(500).json({ error: 'Internal server error' });
+
+    // Mock Email Notification
+    await sendNotification('email', 'customer@example.com', `Your claim ${claim.claim_number} has been settled. Amount: ₹${claim.approved_amount}`);
+
+    res.json({ message: 'Claim settled successfully via Mock Payment', transactionId: paymentResult.transactionId, claim: result.rows[0] });
+  } catch (error: any) {
+    console.error(error);
+    res.status(500).json({ error: error.message || 'Internal server error' });
   }
 });
 
-/**
- * @swagger
- * /api/claims/{id}/assess:
- *   post:
- *     summary: Assess a claim via Python Engine
- *     tags: [Claims]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema: { type: string }
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               age: { type: number }
- *               coverage_amount: { type: number }
- *               has_existing_conditions: { type: boolean }
- *     responses:
- *       200:
- *         description: Claim assessed successfully
- */
+// --- 8. CLAIM ASSESSMENT API ---
 app.post('/api/claims/:id/assess', authenticateToken, async (req: AuthRequest, res) => {
   try {
     if (req.user.role !== 'underwriter' && req.user.role !== 'admin') return res.status(403).json({ error: 'Only underwriters can assess' });
@@ -348,18 +195,7 @@ app.post('/api/claims/:id/assess', authenticateToken, async (req: AuthRequest, r
   }
 });
 
-/**
- * @swagger
- * /api/claims/my:
- *   get:
- *     summary: Get logged-in user's claims
- *     tags: [Claims]
- *     security:
- *       - bearerAuth: []
- *     responses:
- *       200:
- *         description: List of claims
- */
+// --- 9. GET MY CLAIMS API ---
 app.get('/api/claims/my', authenticateToken, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query('SELECT * FROM claims WHERE user_id = $1 ORDER BY created_at DESC', [req.user.id]);
@@ -370,45 +206,22 @@ app.get('/api/claims/my', authenticateToken, async (req: AuthRequest, res) => {
 });
 
 // --- 10. DOCUMENT UPLOAD API ---
-// Storage configuration
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/');
-  },
-  filename: (req, file, cb) => {
-    cb(null, `${Date.now()}-${file.originalname}`);
-  }
+  destination: (req, file, cb) => { cb(null, 'uploads/'); },
+  filename: (req, file, cb) => { cb(null, `${Date.now()}-${file.originalname}`); }
 });
-
 const upload = multer({ storage: storage });
 
-// Upload endpoint
 app.post('/api/claims/:id/documents', authenticateToken, upload.single('document'), async (req: AuthRequest, res) => {
   try {
-    if (!req.file) {
-      return res.status(400).json({ error: 'No file uploaded' });
-    }
-
-    const { id } = req.params; // Claim ID
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const { id } = req.params;
     const fileUrl = `/uploads/${req.file.filename}`;
-
-    // Update claim with document URL (assuming we have a documents column, or just log it)
-    // For simplicity, let's just return success
-    res.status(201).json({
-      message: 'Document uploaded successfully',
-      file: {
-        filename: req.file.filename,
-        path: fileUrl,
-        size: req.file.size
-      }
-    });
+    res.status(201).json({ message: 'Document uploaded successfully', file: { filename: req.file.filename, path: fileUrl, size: req.file.size } });
   } catch (error) {
-    console.error(error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
-
-// Serve uploaded files statically
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // Server Start
