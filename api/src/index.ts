@@ -224,6 +224,47 @@ app.post('/api/claims/:id/documents', authenticateToken, upload.single('document
 });
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
+// --- 11. ADMIN: GET ALL CLAIMS API ---
+app.get('/api/admin/claims', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can view all claims' });
+    }
+    // Get all claims with user and policy details
+    const result = await pool.query(`
+      SELECT c.*, u.email as user_email, p.policy_number 
+      FROM claims c 
+      JOIN users u ON c.user_id = u.id 
+      JOIN policies p ON c.policy_id = p.id 
+      ORDER BY c.created_at DESC
+    `);
+    res.json({ claims: result.rows });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- 12. ADMIN: GET ALL POLICIES API ---
+app.get('/api/admin/policies', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can view all policies' });
+    }
+    const result = await pool.query(`
+      SELECT p.*, u.email as user_email 
+      FROM policies p 
+      JOIN users u ON p.user_id = u.id 
+      ORDER BY p.created_at DESC
+    `);
+    res.json({ policies: result.rows });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+
 // Server Start
 app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
