@@ -40,24 +40,24 @@ export default function UnderwriterDashboard() {
         </div>
         
         <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
+          <table className="min-w-full divide-y divide-gray-200 text-black">
+            <thead className="bg-gray-50 text-gray-700">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Policy No</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">User</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Premium</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Action</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase">Policy No</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase">User</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase">Premium</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase">Status</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase">Action</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {policies.map((p: any) => (
                 <tr key={p.id}>
-                  <td className="px-6 py-4 whitespace-nowrap">{p.policy_number}</td>
-                  <td className="px-6 py-4 whitespace-nowrap">{p.user_email}</td>
-                  <td className="px-6 py-4 whitespace-nowrap">₹{p.premium_amount}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-black">{p.policy_number}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-black">{p.user_email}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-black">₹{p.premium_amount}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 py-1 rounded text-xs ${p.status === 'active' ? 'bg-green-100 text-green-800' : p.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'}`}>{p.status}</span>
+                    <span className={`px-2 py-1 rounded text-xs font-semibold ${p.status === 'active' ? 'bg-green-100 text-green-800' : p.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'}`}>{p.status}</span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap space-x-2">
                     {p.status === 'pending' && (
