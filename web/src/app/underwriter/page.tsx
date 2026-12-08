@@ -22,8 +22,12 @@ export default function UnderwriterDashboard() {
 
   const handleStatusChange = async (id: string, status: string) => {
     const token = localStorage.getItem('token');
-    await axios.put(`${API_URL}/api/policies/${id}/status`, { status }, { headers: { Authorization: `Bearer ${token}` } });
-    fetchPolicies(token!);
+    try {
+      await axios.put(`${API_URL}/api/policies/${id}/status`, { status }, { headers: { Authorization: `Bearer ${token}` } });
+      fetchPolicies(token!);
+    } catch (error) {
+      alert('Error updating policy status');
+    }
   };
 
   const handleLogout = () => {
@@ -35,7 +39,7 @@ export default function UnderwriterDashboard() {
     <div className="min-h-screen bg-gray-100 p-8">
       <div className="max-w-6xl mx-auto">
         <div className="flex justify-between items-center mb-6">
-          <h1 className="text-3xl font-bold text-gray-800">Underwriter Dashboard</h1>
+          <h1 className="text-3xl font-bold text-gray-800">Underwriter Dashboard (Policy Approvals)</h1>
           <button onClick={handleLogout} className="bg-red-500 text-white px-4 py-2 rounded">Logout</button>
         </div>
         
@@ -44,7 +48,7 @@ export default function UnderwriterDashboard() {
             <thead className="bg-gray-50 text-gray-700">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium uppercase">Policy No</th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase">User</th>
+                <th className="px-6 py-3 text-left text-xs font-medium uppercase">User Email</th>
                 <th className="px-6 py-3 text-left text-xs font-medium uppercase">Premium</th>
                 <th className="px-6 py-3 text-left text-xs font-medium uppercase">Status</th>
                 <th className="px-6 py-3 text-left text-xs font-medium uppercase">Action</th>
@@ -53,17 +57,19 @@ export default function UnderwriterDashboard() {
             <tbody className="bg-white divide-y divide-gray-200">
               {policies.map((p: any) => (
                 <tr key={p.id}>
-                  <td className="px-6 py-4 whitespace-nowrap text-black">{p.policy_number}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-black font-medium">{p.policy_number}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-black">{p.user_email}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-black">₹{p.premium_amount}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 py-1 rounded text-xs font-semibold ${p.status === 'active' ? 'bg-green-100 text-green-800' : p.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'}`}>{p.status}</span>
+                    <span className={`px-2 py-1 rounded text-xs font-semibold ${p.status === 'active' ? 'bg-green-100 text-green-800' : p.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'}`}>
+                      {p.status.toUpperCase()}
+                    </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap space-x-2">
                     {p.status === 'pending' && (
                       <>
-                        <button onClick={() => handleStatusChange(p.id, 'active')} className="bg-green-500 text-white px-3 py-1 rounded text-sm">Approve</button>
-                        <button onClick={() => handleStatusChange(p.id, 'rejected')} className="bg-red-500 text-white px-3 py-1 rounded text-sm">Reject</button>
+                        <button onClick={() => handleStatusChange(p.id, 'active')} className="bg-green-500 text-white px-3 py-1 rounded text-sm hover:bg-green-600">Approve</button>
+                        <button onClick={() => handleStatusChange(p.id, 'rejected')} className="bg-red-500 text-white px-3 py-1 rounded text-sm hover:bg-red-600">Reject</button>
                       </>
                     )}
                   </td>

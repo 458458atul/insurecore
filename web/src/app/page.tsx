@@ -18,11 +18,17 @@ export default function LoginPage() {
       localStorage.setItem('token', res.data.token);
       localStorage.setItem('role', res.data.user.role);
       
+      // Role ke hisaab se redirect
       const role = res.data.user.role;
-      if (role === 'admin') router.push('/admin');
-      else if (role === 'underwriter') router.push('/underwriter');
-      else if (role === 'claims_officer') router.push('/dashboard');
-      else router.push('/dashboard');
+      if (role === 'admin') {
+        router.push('/admin');
+      } else if (role === 'underwriter') {
+        router.push('/underwriter');
+      } else if (role === 'claims_officer') {
+        router.push('/claims-officer');
+      } else {
+        router.push('/dashboard'); // Policyholder aur baaki ke liye
+      }
       
     } catch (err: any) {
       setError(err.response?.data?.error || 'Login failed');
@@ -41,7 +47,7 @@ export default function LoginPage() {
               type="email" 
               value={email} 
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3 py-2 border rounded-lg text-black focus:outline-none focus:ring-2 focus:ring-blue-500" 
+              className="w-full px-3 py-2 border rounded-lg text-black placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500" 
               required 
             />
           </div>
@@ -51,7 +57,7 @@ export default function LoginPage() {
               type="password" 
               value={password} 
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 border rounded-lg text-black focus:outline-none focus:ring-2 focus:ring-blue-500" 
+              className="w-full px-3 py-2 border rounded-lg text-black placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500" 
               required 
             />
           </div>
